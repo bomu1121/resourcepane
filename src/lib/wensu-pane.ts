@@ -1,8 +1,13 @@
 // Wensu panel SDK. Copy this file into your plugin; it has no dependencies.
 //
+// SDK_VERSION tracks this file, not the host app version. Host `apiVersion: 2`
+// accepts SDK 1.x; the host's tools/sync-plugin-sdk.mjs writes sdk.lock.json
+// beside every plugin copy so CI can detect a hand-edited or stale SDK.
+export const SDK_VERSION = '1.1.0'
+//
 // The host loads a panel in an iframe, then speaks a small `pane:` protocol:
-//   iframe -> host  pane:ready | pane:painted | pane:rpc | pane:close
-//   host -> iframe  pane:theme | pane:active | pane:rpc-result
+//   iframe -> host  pane:ready | pane:painted | pane:rpc | pane:cancel | pane:close
+//   host -> iframe  pane:theme | pane:active | pane:rpc-progress | pane:rpc-result
 // Capability ids and the methods they allow are declared in plugin.json.
 
 export interface PaneTheme {
@@ -18,6 +23,21 @@ export class PaneError extends Error {
   }
 }
 
+export interface PaneProgress {
+  stage: string
+  percent: number
+  message: string
+}
+
+export interface PaneCallOptions {
+  /** Default per-call timeout. The host also enforces its own limits. */
+  timeoutMs?: number
+  /** Receives stage updates for long-running host capabilities. */
+  onProgress?: (progress: PaneProgress) => void
+  /** Cancel the host-side work when this signal aborts. */
+  signal?: AbortSignal
+}
+
 export interface PaneClientOptions {
   /** Default per-call timeout. The host also enforces its own limits. */
   timeoutMs?: number
@@ -29,6 +49,9 @@ interface PendingCall {
   resolve(value: unknown): void
   reject(error: Error): void
   timer: number
+  onProgress?: (progress: PaneProgress) => void
+  signal?: AbortSignal
+  abortHandler?: () => void
 }
 
 interface PaneMessage {
@@ -41,6 +64,9 @@ interface PaneMessage {
   mode?: string
   tokens?: Record<string, string>
   active?: boolean
+  stage?: string
+  percent?: number
+  message?: string
 }
 
 function isEmbedded(): boolean {
@@ -77,8 +103,21 @@ export function createPaneClient(options: PaneClientOptions = {}) {
       if (!call) return
       pending.delete(id)
       window.clearTimeout(call.timer)
+      if (call.signal && call.abortHandler) call.signal.removeEventListener('abort', call.abortHandler)
       if (data.ok) call.resolve(data.result)
       else call.reject(new PaneError(data.error || '宿主拒绝了请求'))
+      return
+    }
+
+    if (data.type === 'pane:rpc-progress') {
+      const id = typeof data.id === 'string' ? data.id : ''
+      const call = pending.get(id)
+      if (!call || !call.onProgress) return
+      call.onProgress({
+        stage: typeof data.stage === 'string' ? data.stage : '',
+        percent: typeof data.percent === 'number' ? data.percent : 0,
+        message: typeof data.message === 'string' ? data.message : '',
+      })
       return
     }
 
@@ -134,22 +173,59 @@ export function createPaneClient(options: PaneClientOptions = {}) {
     capability: string,
     method: string,
     params: Record<string, unknown> = {},
-    timeoutMs = callTimeout,
+    options: number | PaneCallOptions = {},
   ): Promise<T> {
     if (!isEmbedded()) {
       return Promise.reject(new PaneError('当前不是插件面板环境'))
     }
+    const config = typeof options === 'number' ? { timeoutMs: options } : options
+    const timeoutMs = config.timeoutMs ?? callTimeout
     const id = `rpc-${++sequence}`
+    if (config.signal?.aborted) {
+      return Promise.reject(new PaneError('已取消'))
+    }
     return new Promise<T>((resolve, reject) => {
-      const timer = window.setTimeout(() => {
+      let settled = false
+      const finish = (): boolean => {
+        if (settled) return false
+        settled = true
         pending.delete(id)
+        window.clearTimeout(timer)
+        if (config.signal && call.abortHandler) {
+          config.signal.removeEventListener('abort', call.abortHandler)
+        }
+        return true
+      }
+      const stopHost = (): void => {
+        post({ type: 'pane:cancel', id })
+      }
+      const timer = window.setTimeout(() => {
+        if (!finish()) return
+        stopHost()
         reject(new PaneError(`宿主在 ${timeoutMs}ms 内没有响应 ${capability}.${method}`))
       }, timeoutMs)
-      pending.set(id, {
-        resolve: (value) => resolve(value as T),
-        reject,
+      const call: PendingCall = {
+        resolve: (value) => {
+          if (!finish()) return
+          resolve(value as T)
+        },
+        reject: (error) => {
+          if (!finish()) return
+          reject(error)
+        },
         timer,
-      })
+        onProgress: config.onProgress,
+        signal: config.signal,
+      }
+      if (config.signal) {
+        call.abortHandler = () => {
+          if (!finish()) return
+          stopHost()
+          reject(new PaneError('已取消'))
+        }
+        config.signal.addEventListener('abort', call.abortHandler, { once: true })
+      }
+      pending.set(id, call)
       post({ type: 'pane:rpc', id, capability, method, params })
     })
   }
