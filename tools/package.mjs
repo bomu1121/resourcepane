@@ -62,7 +62,18 @@ for (const permission of ['resources:read', 'resources:write']) {
 assert(Array.isArray(manifest.panels) && manifest.panels.length === 1, 'plugin.json must declare one panel')
 const [panel] = manifest.panels
 assert(panel.id === 'workbench', 'panel id must be workbench')
-assert(panel.context === 'resource-workbench', 'panel context must be resource-workbench')
+assert(
+  panel.context === 'workbench' || panel.context === 'resource-workbench',
+  'panel context must be workbench',
+)
+if (panel.context === 'workbench') {
+  for (const capability of ['resource.read', 'resource.write']) {
+    assert(
+      Array.isArray(panel.capabilities) && panel.capabilities.includes(capability),
+      `panel must declare ${capability}`,
+    )
+  }
+}
 assert(panel.local === 'index.html', 'panel local must be index.html')
 
 for (const asset of [manifest.icon, ...(manifest.screenshots || [])]) {

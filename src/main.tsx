@@ -1,6 +1,7 @@
 import { render } from 'preact'
 
 import { App } from './App'
+import { isEmbedded, markPainted, onTheme, ready } from './lib/transport'
 
 const THEMES = ['neutral', 'warm', 'graphite', 'noblue']
 const params = new URLSearchParams(window.location.search)
@@ -49,7 +50,7 @@ function stylesReady(): Promise<void> {
 const root = document.getElementById('app')
 if (!root) throw new Error('ResourcePane root element is missing')
 
-const embedded = window.parent !== window
+const embedded = isEmbedded()
 let booted = false
 let booting = false
 let bootTimer = 0
@@ -64,21 +65,10 @@ async function boot(): Promise<void> {
   if (!embedded) return
   requestAnimationFrame(() => {
     requestAnimationFrame(() => {
-      window.parent.postMessage({ type: 'resourcepane:painted' }, '*')
+      markPainted()
     })
   })
 }
-
-window.addEventListener('message', (event) => {
-  if (event.source !== window.parent) return
-  const data = event.data as
-    | { type?: string; theme?: unknown; mode?: unknown; tokens?: unknown }
-    | undefined
-  if (!data || data.type !== 'resourcepane:theme') return
-  applyTheme(data.theme, data.mode)
-  applyTokens(data.tokens)
-  void boot()
-})
 
 const fixture = params.has('fixture') || !embedded
 const mode = params.get('mode')
@@ -89,6 +79,11 @@ if (fixture) {
   installFixture()
   void boot()
 } else if (embedded) {
-  window.parent.postMessage({ type: 'resourcepane:ready' }, '*')
-  bootTimer = window.setTimeout(() => void boot(), 150)
+  onTheme((theme) => {
+    applyTheme(theme.theme, theme.mode)
+    applyTokens(theme.tokens)
+    void boot()
+  })
+  void ready()
+  bootTimer = window.setTimeout(() => void boot(), 300)
 }
