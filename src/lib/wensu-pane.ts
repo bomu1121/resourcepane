@@ -3,7 +3,7 @@
 // SDK_VERSION tracks this file, not the host app version. Host `apiVersion: 2`
 // accepts SDK 1.x; the host's tools/sync-plugin-sdk.mjs writes sdk.lock.json
 // beside every plugin copy so CI can detect a hand-edited or stale SDK.
-export const SDK_VERSION = '1.1.0'
+export const SDK_VERSION = '1.2.0'
 //
 // The host loads a panel in an iframe, then speaks a small `pane:` protocol:
 //   iframe -> host  pane:ready | pane:painted | pane:rpc | pane:cancel | pane:close
@@ -60,6 +60,7 @@ interface PaneMessage {
   ok?: boolean
   result?: unknown
   error?: string
+  value?: string | null
   theme?: string
   mode?: string
   tokens?: Record<string, string>
@@ -67,6 +68,12 @@ interface PaneMessage {
   stage?: string
   percent?: number
   message?: string
+}
+
+interface HostReply {
+  resolve(reply: PaneMessage): void
+  reject(error: Error): void
+  timer: number
 }
 
 function isEmbedded(): boolean {
@@ -81,6 +88,7 @@ export function createPaneClient(options: PaneClientOptions = {}) {
   const callTimeout = options.timeoutMs ?? 20_000
   const readyTimeout = options.readyTimeoutMs ?? 3_000
   const pending = new Map<string, PendingCall>()
+  const hostPending = new Map<string, HostReply>()
   const themeHandlers = new Set<(theme: PaneTheme) => void>()
   const activeHandlers = new Set<(active: boolean) => void>()
   let sequence = 0
@@ -96,6 +104,17 @@ export function createPaneClient(options: PaneClientOptions = {}) {
     if (isEmbedded() && event.source !== window.parent) return
     const data = event.data as PaneMessage | undefined
     if (!data || typeof data.type !== 'string') return
+
+    if (data.type === 'host:storage-result' || data.type === 'host:browser-result') {
+      const id = typeof data.id === 'string' ? data.id : ''
+      const reply = hostPending.get(id)
+      if (!reply) return
+      hostPending.delete(id)
+      window.clearTimeout(reply.timer)
+      if (data.ok) reply.resolve(data)
+      else reply.reject(new PaneError(data.error || '宿主拒绝了请求'))
+      return
+    }
 
     if (data.type === 'pane:rpc-result') {
       const id = typeof data.id === 'string' ? data.id : ''
@@ -230,6 +249,61 @@ export function createPaneClient(options: PaneClientOptions = {}) {
     })
   }
 
+  function askHost(type: string, payload: Record<string, unknown>): Promise<PaneMessage> {
+    if (!isEmbedded()) return Promise.reject(new PaneError('当前不是插件面板环境'))
+    const id = `host-${++sequence}`
+    return new Promise<PaneMessage>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        hostPending.delete(id)
+        reject(new PaneError('宿主没有响应'))
+      }, 8_000)
+      hostPending.set(id, { resolve, reject, timer })
+      post({ type, id, ...payload })
+    })
+  }
+
+  /** Reads this plugin's private storage. Requires storage:readwrite. */
+  async function storageGet(key: string): Promise<string | null> {
+    if (!key) throw new PaneError('存储 key 不能为空')
+    if (!isEmbedded()) {
+      try {
+        return window.localStorage.getItem(`wensu.dev.${key}`)
+      } catch {
+        return null
+      }
+    }
+    const reply = await askHost('host:storage-get', { key })
+    if (!reply.ok) throw new PaneError(reply.error || '读取插件存储失败')
+    return typeof reply.value === 'string' ? reply.value : null
+  }
+
+  /** Writes this plugin's private storage. Requires storage:readwrite. */
+  async function storageSet(key: string, value: string): Promise<void> {
+    if (!key) throw new PaneError('存储 key 不能为空')
+    if (typeof value !== 'string') throw new PaneError('存储值必须是字符串')
+    if (!isEmbedded()) {
+      try {
+        window.localStorage.setItem(`wensu.dev.${key}`, value)
+      } catch {
+        throw new PaneError('浏览器本地存储不可用')
+      }
+      return
+    }
+    const reply = await askHost('host:storage-set', { key, value })
+    if (!reply.ok) throw new PaneError(reply.error || '保存插件存储失败')
+  }
+
+  /** Opens a URL in the host browser panel. Requires browser:open. */
+  async function openBrowser(url: string): Promise<void> {
+    if (!isEmbedded()) {
+      const opened = window.open(url, '_blank', 'noopener,noreferrer')
+      if (!opened) throw new PaneError('浏览器拦截了新窗口')
+      return
+    }
+    const reply = await askHost('host:browser-open', { url })
+    if (!reply.ok) throw new PaneError(reply.error || '宿主没有打开链接')
+  }
+
   function onTheme(handler: (theme: PaneTheme) => void): () => void {
     themeHandlers.add(handler)
     if (currentTheme) handler(currentTheme)
@@ -241,7 +315,16 @@ export function createPaneClient(options: PaneClientOptions = {}) {
     return () => activeHandlers.delete(handler)
   }
 
-  return { ready, markPainted, close, call, onTheme, onActive }
+  return {
+    ready,
+    markPainted,
+    close,
+    call,
+    onTheme,
+    onActive,
+    storage: { get: storageGet, set: storageSet },
+    browser: { open: openBrowser },
+  }
 }
 
 export type PaneClient = ReturnType<typeof createPaneClient>
