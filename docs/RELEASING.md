@@ -57,6 +57,7 @@ Pushing the tag runs `.github/workflows/release.yml`, which verifies, builds, pa
 
 - `resourcepane.workbench-<version>.zip`
 - `resourcepane.workbench-<version>.zip.sha256`
+- `registry.json` (host update-check metadata)
 
 The ZIP contains a top-level `resourcepane.workbench/` directory with `plugin.json`, `main.js` and `site/`. Users extract it into `%APPDATA%\com.yebian.notes\plugins\` so the folder name matches the plugin id.
 
@@ -64,8 +65,20 @@ The ZIP contains a top-level `resourcepane.workbench/` directory with `plugin.js
 
 The release workflow injects `repository` from `github.repository`. To show a repository link in the local plugin page during development, add the final `https://github.com/...` URL to `plugin/plugin.json`; the host only accepts HTTPS.
 
+## Update registry
+
+`plugin/plugin.json` declares a stable HTTPS registry URL:
+
+```text
+https://github.com/bomu1121/resourcepane/releases/latest/download/registry.json
+```
+
+`npm run package` computes SHA256 from the actual ZIP and writes `dist/registry.json` with `id`, `version`, `zip`, `sha256` and `minAppVersion`. Wensu reads this file from the plugin page ("检查更新") and only shows the version difference; it does not download or install automatically. When the selected ZIP has a sibling `.sha256`, Wensu verifies it before replacing the current plugin.
+
+Publish the ZIP, `.sha256` and `registry.json` together. If an older release has no registry asset, the stable latest URL returns 404 until a new release is published or the asset is uploaded manually.
+
 ## What is not supported yet
 
-- No marketplace, download counts, update checks or signatures.
+- No marketplace, download counts or signatures.
 - No direct install from a URL; users download and extract the ZIP.
-- No plugin auto-update. Replacing the directory keeps `state.json` (enabled state, permissions, settings) because that file lives one level above the plugin folder.
+- Update checks are read-only: no automatic ZIP download or install. Replacing the directory keeps `state.json` (enabled state, permissions, settings) because that file lives one level above the plugin folder.

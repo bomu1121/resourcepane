@@ -193,11 +193,12 @@ dist/
   resourcepane.workbench/                  # 可直接拷进插件目录
   resourcepane.workbench-0.2.0.zip        # 发布包，顶层目录同上
   resourcepane.workbench-0.2.0.zip.sha256
+  registry.json                           # 宿主更新检查元数据
 ```
 
 发布流程见 [`docs/RELEASING.md`](docs/RELEASING.md)。GitHub Actions 在 release 时会把实际仓库地址注入 `plugin.json` 的 `repository` 字段；本地开发想显示仓库链接时，手动填 HTTPS 地址即可。
 
-文溯目前没有远程市场，也不能从 URL 直接安装；Release ZIP 是当前的分发方式。等宿主支持插件索引后，这个仓库可以再加一个 `registry.json`，不需要改插件包结构。
+文溯目前没有远程市场，也不能从 URL 直接安装；Release ZIP 仍是分发方式。插件清单声明稳定 registry 地址，打包脚本生成 `registry.json`，插件页「检查更新」读取它并显示版本差，不会自动下载或安装。
 
 ## License
 
