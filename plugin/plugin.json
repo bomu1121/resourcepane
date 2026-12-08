@@ -1,0 +1,35 @@
+{
+  "id": "resourcepane.workbench",
+  "name": "ResourcePane",
+  "version": "0.1.0",
+  "apiVersion": 2,
+  "description": "资源与插件影响监控：采样文溯进程树、记录每次插件命令和面板会话，量化 CPU、内存与 IO 成本。",
+  "author": "yebian",
+  "repository": "https://github.com/bomu1121/resourcepane",
+  "license": "MIT",
+  "icon": "icon.svg",
+  "features": [
+    "进程树总览：文溯本体 + WebView2 浏览器、渲染、GPU 与工具进程",
+    "应用资源卡片：CPU、私有内存、工作集、磁盘吞吐、进程数与运行时长",
+    "120 点历史曲线：CPU、私有内存与进程数变化",
+    "逐进程明细：角色、CPU 时间、私有内存、工作集、读写与运行时长",
+    "插件命令影响：冷启动、执行、宿主 RPC、树 CPU、渲染 CPU、IO、内存与结果大小",
+    "插件面板会话：按可见时长归一化为每分钟 CPU，只对 ≥2s 会话取 p50",
+    "空 Worker 基线与一键基准：分离框架成本与插件自身成本",
+    "窄 RPC 读取：页面只拿数据，不直接访问 Tauri IPC 或文件系统"
+  ],
+  "main": "main.js",
+  "permissions": ["resources:read", "resources:write"],
+  "panels": [
+    {
+      "id": "workbench",
+      "title": "ResourcePane",
+      "url": "https://resourcepane.invalid/",
+      "local": "index.html",
+      "width": 1480,
+      "height": 940,
+      "context": "resource-workbench",
+      "fields": []
+    }
+  ]
+}
