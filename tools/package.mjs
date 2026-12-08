@@ -76,7 +76,8 @@ if (repository) {
   assert(/^https:\/\/[^\s]+$/.test(repository) && repository.length <= 500, 'repository must be an https URL')
 }
 
-const tag = (process.env.RELEASE_TAG || process.env.GITHUB_REF_NAME || '').trim()
+const refType = (process.env.GITHUB_REF_TYPE || '').trim()
+const tag = (process.env.RELEASE_TAG || (refType === 'tag' ? process.env.GITHUB_REF_NAME : '') || '').trim()
 if (tag) {
   const normalized = tag.replace(/^v/, '')
   assert(normalized === version, `release tag ${tag} does not match version ${version}`)
