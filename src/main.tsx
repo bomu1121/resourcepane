@@ -1,17 +1,43 @@
 import { render } from 'preact'
 
 import { App } from './App'
-import { isEmbedded, markPainted, onTheme, ready } from './lib/transport'
+import { isEmbedded, onTheme, ready } from './lib/transport'
 
 const THEMES = ['neutral', 'warm', 'graphite', 'noblue']
 const params = new URLSearchParams(window.location.search)
+const embedded = isEmbedded()
 
-function applyTheme(theme: unknown, mode: unknown): void {
+function colorValue(value: unknown): string {
+  if (typeof value !== 'string') return ''
+  const text = value.trim()
+  if (text.length > 120) return ''
+  return /^(#[0-9a-f]{3,8}|rgba?\(|hsla?\(|oklch\(|oklab\(|lab\(|lch\(|color\()/i.test(text)
+    ? text
+    : ''
+}
+
+function initialMode(): 'light' | 'dark' {
+  const mode = params.get('mode')
+  if (mode === 'light' || mode === 'dark') return mode
+  if (embedded) return 'light'
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+function initialTheme(): string {
+  const theme = params.get('theme')
+  return typeof theme === 'string' && THEMES.includes(theme) ? theme : 'neutral'
+}
+
+function applyTheme(theme: unknown, mode: unknown, background?: unknown): void {
   const root = document.documentElement
   if (typeof theme === 'string' && THEMES.includes(theme)) root.dataset.theme = theme
   if (mode === 'light' || mode === 'dark') {
     root.dataset.mode = mode
     root.style.colorScheme = mode
+    root.style.background =
+      colorValue(background) ||
+      colorValue(params.get('bg')) ||
+      (mode === 'dark' ? '#151514' : '#f7f7f5')
   }
 }
 
@@ -50,7 +76,6 @@ function stylesReady(): Promise<void> {
 const root = document.getElementById('app')
 if (!root) throw new Error('ResourcePane root element is missing')
 
-const embedded = isEmbedded()
 let booted = false
 let booting = false
 let bootTimer = 0
@@ -62,17 +87,10 @@ async function boot(): Promise<void> {
   await stylesReady()
   booted = true
   render(<App />, root as HTMLElement)
-  if (!embedded) return
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
-      markPainted()
-    })
-  })
 }
 
 const fixture = params.has('fixture') || !embedded
-const mode = params.get('mode')
-if (mode === 'dark' || mode === 'light') applyTheme('neutral', mode)
+applyTheme(initialTheme(), initialMode())
 
 if (fixture) {
   const { installFixture } = await import('./lib/mock')
@@ -80,7 +98,7 @@ if (fixture) {
   void boot()
 } else if (embedded) {
   onTheme((theme) => {
-    applyTheme(theme.theme, theme.mode)
+    applyTheme(theme.theme, theme.mode, theme.tokens['--shell-surface'])
     applyTokens(theme.tokens)
     void boot()
   })

@@ -10,7 +10,7 @@ import {
   roleLabel,
   sparkline,
 } from './lib/format'
-import { isEmbedded, onActive, rpc } from './lib/transport'
+import { isEmbedded, markPainted, onActive, rpc } from './lib/transport'
 import type {
   BenchmarkResult,
   PluginBrief,
@@ -111,6 +111,7 @@ export function App() {
   )
   const noticeTimer = useRef(0)
   const clearTimer = useRef(0)
+  const paintedOnce = useRef(false)
 
   const cpuHistory = useMemo(
     () => snapshot?.history.map((point) => point.machineCpuPercent) ?? [],
@@ -236,6 +237,17 @@ export function App() {
       if (next) void refreshSnapshot(true)
     })
   }, [])
+
+  // Keep the host skeleton until the first real snapshot is in place. The
+  // initial render otherwise paints a full page of zeros and then swaps every
+  // card, which reads as a second loading state.
+  useEffect(() => {
+    if (paintedOnce.current || loading) return
+    paintedOnce.current = true
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => markPainted())
+    })
+  }, [loading])
 
   useEffect(() => {
     if (!active) return
