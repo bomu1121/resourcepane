@@ -50,16 +50,44 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb, color-mix(in srgb, var(--rp-ink) 12%, transparent)) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background: var(--scrollbar-thumb, color-mix(in srgb, var(--rp-ink) 12%, transparent));
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--scrollbar-thumb-hover, color-mix(in srgb, var(--rp-ink) 26%, transparent));
+  background-clip: content-box;
+}
+
 button {
   cursor: pointer;
 }
 
 .rp-page {
+  box-sizing: border-box;
   height: 100%;
   overflow: auto;
   padding: 24px clamp(14px, 2.4vw, 34px) 52px;
   background: var(--rp-bg);
   color: var(--rp-ink);
+  scrollbar-gutter: stable;
 }
 
 .rp-head {

@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Fixed the page scroll container: `.rp-page` now uses `border-box`, so its top/bottom padding no longer makes the scroll area 76px taller than the iframe.
+- Matched the host scrollbar: thin 10px bar, transparent track, host-provided thumb tokens, and `scrollbar-gutter: stable` to prevent horizontal shifts as data loads.
+
 ## 0.2.0 - 2026-12-08
 
 - Migrated to the generic Wensu `pane:` protocol: `context: "workbench"` plus `resource.read` / `resource.write` capabilities.
