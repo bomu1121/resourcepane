@@ -1,0 +1,20 @@
+{
+  "name": "ResourcePane",
+  "summary": "资源与插件影响监控：量化 CPU、内存与 IO 成本。",
+  "description": "采样文溯进程树，记录每次插件命令和面板会话，把冷启动、宿主 RPC、渲染 CPU、IO 与内存拆开看。提供 120 点历史曲线、逐进程明细和空 Worker 基线。",
+  "author": "yebian",
+  "license": "MIT",
+  "repository": "https://github.com/bomu1121/resourcepane",
+  "categories": [
+    "开发工具",
+    "性能"
+  ],
+  "keywords": [
+    "资源监控",
+    "内存",
+    "CPU",
+    "性能",
+    "进程"
+  ],
+  "screenshots": []
+}
