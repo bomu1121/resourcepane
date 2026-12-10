@@ -37,7 +37,7 @@ function applyTheme(theme: unknown, mode: unknown, background?: unknown): void {
     root.style.background =
       colorValue(background) ||
       colorValue(params.get('bg')) ||
-      (mode === 'dark' ? '#151514' : '#f7f7f5')
+      (mode === 'dark' ? '#0d0d0d' : '#f3f3f3')
   }
 }
 
