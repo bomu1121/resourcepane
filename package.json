@@ -1,6 +1,6 @@
 {
   "name": "resourcepane",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "Resource and plugin-impact monitor for Wensu",

@@ -41,7 +41,7 @@ npm run install:local
 从 GitHub Release 安装时，下载 `resourcepane.workbench-<version>.zip`，解压到：
 
 ```powershell
-Expand-Archive .\resourcepane.workbench-0.2.0.zip "$env:APPDATA\com.yebian.notes\plugins"
+Expand-Archive .\resourcepane.workbench-0.3.0.zip "$env:APPDATA\com.yebian.notes\plugins"
 ```
 
 ZIP 顶层就是 `resourcepane.workbench/`，不要多套一层目录；目录名必须与插件 id 一致。
@@ -178,7 +178,7 @@ node tools/install-local.mjs --target "D:\some\plugins\resourcepane.workbench"
 | 仓库名 | `resourcepane` |
 | 默认分支 | `main` |
 | 版本源 | `package.json` 与 `plugin/plugin.json` 必须同为 `x.y.z` |
-| 发布标签 | `v<version>`，例如 `v0.2.0` |
+| 发布标签 | `v<version>`，例如 `v0.3.0` |
 | 发布产物 | `resourcepane.workbench-<version>.zip` + `.sha256` |
 | CI | PR/push 跑 `npm run verify`；tag 跑 `.github/workflows/release.yml` |
 
@@ -191,8 +191,8 @@ npm run package
 ```text
 dist/
   resourcepane.workbench/                  # 可直接拷进插件目录
-  resourcepane.workbench-0.2.0.zip        # 发布包，顶层目录同上
-  resourcepane.workbench-0.2.0.zip.sha256
+  resourcepane.workbench-0.3.0.zip        # 发布包，顶层目录同上
+  resourcepane.workbench-0.3.0.zip.sha256
   registry.json                           # 宿主更新检查元数据
 ```
 

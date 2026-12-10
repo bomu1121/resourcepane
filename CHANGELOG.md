@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-12-11
 
 - Reworked the page around the question "which plugin is costing me resources": the default view is a conclusion strip plus a master-detail plugin impact list, not a stack of six equal KPI cards.
 - Split the dashboard into `插件影响 / 应用占用 / 采样记录`. Process detail is collapsed by default and raw command/panel samples live behind their own view; measurement notes are disclosures.

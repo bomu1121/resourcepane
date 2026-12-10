@@ -1,7 +1,7 @@
 {
   "id": "resourcepane.workbench",
   "name": "ResourcePane",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "apiVersion": 2,
   "minAppVersion": "0.1.0",
   "description": "资源与插件影响监控：采样文溯进程树、记录每次插件命令和面板会话，量化 CPU、内存与 IO 成本。",
