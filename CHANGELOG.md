@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Reworked the page around the question "which plugin is costing me resources": the default view is a conclusion strip plus a master-detail plugin impact list, not a stack of six equal KPI cards.
+- Split the dashboard into `插件影响 / 应用占用 / 采样记录`. Process detail is collapsed by default and raw command/panel samples live behind their own view; measurement notes are disclosures.
+- Replaced colored impact pills and dense tables with main-site tokens: serif page/detail titles, neutral selected rows, 34px underline tabs, 7/8px radii, and one severity dot per item.
+- Samples left behind by uninstalled or test plugins are labeled `已移除，仅历史样本`, sorted after live plugins, and excluded from the current verdict.
+- Updated `npm run verify` to check the default plugin view, the six application metrics, the records view, narrow stacking, benchmark and the two-step clear.
 - Fixed the page scroll container: `.rp-page` now uses `border-box`, so its top/bottom padding no longer makes the scroll area 76px taller than the iframe.
 - Matched the host scrollbar: thin 10px bar, transparent track, host-provided thumb tokens, and `scrollbar-gutter: stable` to prevent horizontal shifts as data loads.
 
