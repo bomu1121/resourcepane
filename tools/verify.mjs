@@ -180,7 +180,7 @@ try {
       cards: document.querySelectorAll('[data-testid="resource-card"]').length,
       commandRows: document.querySelectorAll('[data-testid="command-row"]').length,
       panelRows: document.querySelectorAll('[data-testid="panel-row"]').length,
-      processRows: document.querySelectorAll('.rp-table tbody tr').length,
+      activeTab: document.querySelector('.rp-tabs button.is-active')?.textContent || '',
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       fixture: document.body.innerText.includes('夹具预览'),
       baseline: document.body.innerText.includes('空 Worker 基线'),
@@ -188,9 +188,9 @@ try {
     }))()`,
   )
   assert(state.title === '资源与插件影响', 'ResourcePane title is missing', state)
-  assert(state.cards === 6, 'Expected six resource cards', state)
-  assert(state.commandRows >= 2, 'Expected command-impact rows', state)
-  assert(state.panelRows >= 2, 'Expected panel-summary rows', state)
+  assert(state.activeTab.includes('插件影响'), 'Plugin impact should be the default tab', state)
+  assert(state.commandRows >= 2, 'Expected plugin rows', state)
+  assert(state.panelRows >= 1, 'Expected selected plugin panel rows', state)
   assert(state.fixture, 'Fixture banner is missing', state)
   assert(state.baseline || state.commandRows > 0, 'Baseline or command rows missing', state)
   assert(state.pluginName, 'Plugin display name is missing', state)
@@ -202,6 +202,38 @@ try {
   await screenshot(cdp, 'dark.png')
 
   await evaluate(cdp, `document.documentElement.dataset.mode = 'light'`)
+
+  await evaluate(cdp, `document.querySelector('[data-testid="tab-app"]').click()`)
+  await delay(200)
+  const appState = await evaluate(
+    cdp,
+    `(() => ({
+      cards: document.querySelectorAll('[data-testid="resource-card"]').length,
+      charts: document.querySelectorAll('.rp-chart').length,
+      processOpen: document.querySelector('.rp-app-layout details')?.open || false,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }))()`,
+  )
+  assert(appState.cards === 6, 'Expected six application metrics', appState)
+  assert(appState.charts === 3, 'Expected three history charts', appState)
+  assert(!appState.processOpen, 'Process detail should start collapsed', appState)
+  assert(appState.overflow <= 1, 'Application view overflows horizontally', appState)
+  await screenshot(cdp, 'app.png')
+
+  await evaluate(cdp, `document.querySelector('[data-testid="tab-records"]').click()`)
+  await delay(200)
+  const recordsState = await evaluate(
+    cdp,
+    `(() => ({
+      rows: document.querySelectorAll('.rp-record-table tbody tr').length,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    }))()`,
+  )
+  assert(recordsState.rows >= 2, 'Expected command samples in records', recordsState)
+  assert(recordsState.overflow <= 1, 'Records view overflows horizontally', recordsState)
+  await screenshot(cdp, 'records.png')
+
+  await evaluate(cdp, `document.querySelector('[data-testid="tab-plugins"]').click()`)
   await cdp.send('Emulation.setDeviceMetricsOverride', {
     width: 600,
     height: 900,
@@ -213,11 +245,13 @@ try {
     cdp,
     `(() => ({
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
-      cards: getComputedStyle(document.querySelector('.rp-cards')).gridTemplateColumns.split(' ').length,
+      pluginRows: document.querySelectorAll('[data-testid="command-row"]').length,
+      columns: getComputedStyle(document.querySelector('.rp-plugin-layout')).gridTemplateColumns.split(' ').length,
     }))()`,
   )
   assert(narrow.overflow <= 1, 'Narrow layout overflows horizontally', narrow)
-  assert(narrow.cards === 2, 'Narrow layout should use two card columns', narrow)
+  assert(narrow.pluginRows >= 2, 'Narrow layout lost plugin rows', narrow)
+  assert(narrow.columns === 1, 'Narrow plugin layout should stack', narrow)
   await screenshot(cdp, 'narrow.png')
 
   await cdp.send('Emulation.setDeviceMetricsOverride', {
@@ -239,23 +273,25 @@ try {
   assert(benchmark.notice, 'Benchmark did not complete', benchmark)
   assert(!benchmark.error, 'Benchmark surfaced an error', benchmark)
 
-  await evaluate(cdp, `document.querySelector('[data-testid="clear"]').click()`)
+  await evaluate(cdp, `document.querySelector('.rp-more').open = true; document.querySelector('[data-testid="clear"]').click()`)
   await delay(150)
   const confirm = await evaluate(cdp, `document.querySelector('[data-testid="clear"]').textContent`)
   assert(String(confirm).includes('确认清空'), 'Clear did not enter confirmation state', { confirm })
-  await evaluate(cdp, `document.querySelector('[data-testid="clear"]').click()`)
+  await evaluate(cdp, `document.querySelector('.rp-more').open = true; document.querySelector('[data-testid="clear"]').click()`)
   await delay(300)
   const cleared = await evaluate(
     cdp,
     `(() => ({
-      empty: document.querySelectorAll('.rp-empty').length,
+      rows: document.querySelectorAll('[data-testid="command-row"]').length,
+      emptyText: document.body.innerText.includes('还没有插件样本'),
       error: document.querySelector('.rp-error')?.textContent || '',
     }))()`,
   )
-  assert(cleared.empty >= 3, 'Clear did not empty the sample tables', cleared)
+  assert(cleared.rows === 0, 'Clear did not empty the plugin list', cleared)
+  assert(cleared.emptyText, 'Clear did not show the empty state', cleared)
   assert(!cleared.error, 'Clear surfaced an error', cleared)
 
-  console.log(`ResourcePane verify OK · cards=6 · commands=${state.commandRows} · panels=${state.panelRows}`)
+  console.log(`ResourcePane verify OK · plugins=${state.commandRows} · panels=${state.panelRows} · appCards=${appState.cards}`)
   console.log(`Shots: ${path.join(shots, 'light.png')} / dark.png / narrow.png`)
 } finally {
   try {

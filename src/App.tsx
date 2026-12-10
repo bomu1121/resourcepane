@@ -32,6 +32,8 @@ const ICONS: Record<string, string[]> = {
   refresh: ['M20 12a8 8 0 1 1-2.3-5.7', 'M20 4v5h-5'],
   zap: ['M13 2L4 14h6l-1 8 9-12h-6l1-8z'],
   trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 14h10l1-14', 'M10 11v6M14 11v6'],
+  more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
+  chevron: ['M6 9l6 6 6-6'],
 }
 
 function Icon({ name, size = 14 }: { name: string; size?: number }) {
@@ -54,6 +56,27 @@ function Icon({ name, size = 14 }: { name: string; size?: number }) {
   )
 }
 
+type Tone = 'low' | 'mid' | 'high' | 'none'
+type PageTab = 'plugins' | 'app' | 'records'
+type RecordFilter = 'commands' | 'panels'
+
+interface PluginRow {
+  id: string
+  name: string
+  installed: boolean
+  enabled: boolean
+  command: PluginMetricSummary | null
+  panels: PluginPanelMetricSummary[]
+  commandTone: Tone
+  panelTone: Tone
+  tone: Tone
+  netRun: number
+  rendererPerMin: number
+  lastError: string
+}
+
+const TONE_RANK: Record<Tone, number> = { none: 0, low: 1, mid: 2, high: 3 }
+
 function netRun(item: PluginMetricSummary, baseline: WorkerBaseline | null): number {
   if (!baseline) return item.runP50Ms
   return Math.max(0, item.runP50Ms - baseline.runMs)
@@ -64,19 +87,13 @@ function netBoot(item: PluginMetricSummary, baseline: WorkerBaseline | null): nu
   return Math.max(0, item.bootP50Ms - baseline.bootMs)
 }
 
-function impactTone(runMs: number): string {
+function impactTone(runMs: number): Tone {
   if (runMs >= 120) return 'high'
   if (runMs >= 30) return 'mid'
   return 'low'
 }
 
-function impactLabel(runMs: number): string {
-  if (runMs >= 120) return '高'
-  if (runMs >= 30) return '中'
-  return '低'
-}
-
-function panelTone(item: PluginPanelMetricSummary): string {
+function panelTone(item: PluginPanelMetricSummary): Tone {
   if (!item.ratedSessions) return 'none'
   if (item.rendererCpuPerMinMs >= 5_000) return 'high'
   if (item.rendererCpuPerMinMs >= 1_500) return 'mid'
@@ -86,9 +103,23 @@ function panelTone(item: PluginPanelMetricSummary): string {
 function panelImpact(item: PluginPanelMetricSummary): string {
   if (!item.sessions) return '未打开'
   if (!item.ratedSessions) return '样本不足'
-  if (item.rendererCpuPerMinMs >= 5_000) return '高'
-  if (item.rendererCpuPerMinMs >= 1_500) return '中'
-  return '低'
+  return toneLabel(panelTone(item))
+}
+
+function toneLabel(tone: Tone): string {
+  if (tone === 'high') return '高'
+  if (tone === 'mid') return '中'
+  if (tone === 'low') return '低'
+  return '无样本'
+}
+
+function maxTone(tones: Tone[]): Tone {
+  return tones.reduce<Tone>((current, tone) => (TONE_RANK[tone] > TONE_RANK[current] ? tone : current), 'none')
+}
+
+function meterWidth(value: number, max: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0%'
+  return `${Math.max(4, Math.min(100, (value / Math.max(max, 1)) * 100)).toFixed(1)}%`
 }
 
 export function App() {
@@ -106,6 +137,9 @@ export function App() {
   const [benchmarkRunning, setBenchmarkRunning] = useState(false)
   const [baselineRunning, setBaselineRunning] = useState(false)
   const [confirmClear, setConfirmClear] = useState(false)
+  const [tab, setTab] = useState<PageTab>('plugins')
+  const [recordFilter, setRecordFilter] = useState<RecordFilter>('commands')
+  const [selectedPluginId, setSelectedPluginId] = useState('')
   const [fixture] = useState(
     () => !isEmbedded() || new URLSearchParams(window.location.search).has('fixture'),
   )
@@ -129,6 +163,113 @@ export function App() {
     if (!snapshot?.systemMemoryTotal) return 0
     return Math.min(100, (snapshot.systemMemoryUsed / snapshot.systemMemoryTotal) * 100)
   }, [snapshot])
+
+  function pluginBrief(id: string): PluginBrief | undefined {
+    return plugins.find((plugin) => plugin.id === id)
+  }
+
+  function pluginName(id: string): string {
+    return pluginBrief(id)?.name ?? id
+  }
+
+  const pluginRows = useMemo<PluginRow[]>(() => {
+    const ids = Array.from(
+      new Set([...summary.map((item) => item.pluginId), ...panelSummary.map((item) => item.pluginId)]),
+    )
+    return ids
+      .map((id) => {
+        const command = summary.find((item) => item.pluginId === id) ?? null
+        const panels = panelSummary.filter((item) => item.pluginId === id)
+        const commandTone = command ? impactTone(netRun(command, baseline)) : 'none'
+        const panelToneValue = maxTone(panels.map(panelTone))
+        const brief = pluginBrief(id)
+        return {
+          id,
+          name: brief?.name ?? id,
+          installed: Boolean(brief),
+          enabled: Boolean(brief?.enabled && !brief.error && !brief.needsPermission),
+          command,
+          panels,
+          commandTone,
+          panelTone: panelToneValue,
+          tone: maxTone([commandTone, panelToneValue]),
+          netRun: command ? netRun(command, baseline) : 0,
+          rendererPerMin: panels.reduce((max, panel) => Math.max(max, panel.rendererCpuPerMinMs), 0),
+          lastError: command?.lastError || panels.find((panel) => panel.lastError)?.lastError || '',
+        }
+      })
+      .sort((left, right) => {
+        if (left.installed !== right.installed) return left.installed ? -1 : 1
+        const toneDelta = TONE_RANK[right.tone] - TONE_RANK[left.tone]
+        if (toneDelta) return toneDelta
+        return right.netRun + right.rendererPerMin / 1000 - (left.netRun + left.rendererPerMin / 1000)
+      })
+  }, [summary, panelSummary, plugins, baseline])
+
+  const selected = pluginRows.find((row) => row.id === selectedPluginId) ?? pluginRows[0] ?? null
+  const liveRows = pluginRows.filter((row) => row.installed)
+  const removedRows = pluginRows.filter((row) => !row.installed)
+  const highRows = liveRows.filter((row) => row.tone === 'high')
+  const midRows = liveRows.filter((row) => row.tone === 'mid')
+  const totalRuns = summary.reduce((sum, item) => sum + item.runs, 0)
+  const totalSessions = panelSummary.reduce((sum, item) => sum + item.sessions, 0)
+  const maxCommand = Math.max(1, ...pluginRows.map((row) => row.netRun))
+  const maxPanel = Math.max(1, ...pluginRows.map((row) => row.rendererPerMin))
+  const appRoles = useMemo(() => {
+    const roles = new Map<string, { role: string; count: number; privateBytes: number; cpuPercent: number }>()
+    for (const process of snapshot?.processes ?? []) {
+      const current = roles.get(process.role) ?? { role: process.role, count: 0, privateBytes: 0, cpuPercent: 0 }
+      current.count += 1
+      current.privateBytes += process.privateBytes
+      current.cpuPercent += process.cpuPercent
+      roles.set(process.role, current)
+    }
+    return Array.from(roles.values()).sort((left, right) => right.privateBytes - left.privateBytes)
+  }, [snapshot])
+  const selectedActivity = useMemo(() => {
+    if (!selected) return []
+    const commands = recent
+      .filter((run) => run.pluginId === selected.id)
+      .map((run) => ({
+        key: `run-${run.id}`,
+        kind: '命令' as const,
+        at: run.startedAt,
+        title: run.commandId,
+        meta: `墙钟 ${formatMs(run.wallMs)} · 宿主 ${formatMs(run.hostMs)}`,
+        value: `执行 ${formatMs(run.runMs)}`,
+        tone: (run.ok ? 'low' : 'high') as Tone,
+      }))
+    const sessions = panelRecent
+      .filter((session) => session.pluginId === selected.id)
+      .map((session) => ({
+        key: `session-${session.id}`,
+        kind: '面板' as const,
+        at: session.openedAt,
+        title: session.panelId,
+        meta: `打开 ${formatDuration(session.durationMs / 1000)} · 加载 ${formatMs(session.loadMs)}`,
+        value: `渲染 ${formatMs(session.rendererCpuMs)}`,
+        tone: (session.error ? 'high' : 'low') as Tone,
+      }))
+    return [...commands, ...sessions].sort((left, right) => right.at - left.at).slice(0, 6)
+  }, [selected, recent, panelRecent])
+
+  const verdictTitle = highRows.length
+    ? `${highRows.length} 个插件达到高影响`
+    : midRows.length
+      ? `${midRows.length} 个插件需要留意`
+      : liveRows.length
+        ? '当前没有高影响插件'
+        : '还没有插件样本'
+  const verdictDetail = highRows.length
+    ? `优先检查 ${highRows.slice(0, 2).map((row) => row.name).join('、')}；命令看净执行，面板看渲染 CPU/分钟。`
+    : midRows.length
+      ? `整体仍在可控范围，${midRows.slice(0, 2).map((row) => row.name).join('、')} 的单项指标偏高。`
+      : liveRows.length
+        ? `已记录 ${liveRows.length} 个插件的运行样本，命令与面板都未越过高影响阈值。`
+        : '运行基准、打开插件面板或执行一次插件命令后，这里会给出判断。'
+  const verdictNote = removedRows.length
+    ? `另有 ${removedRows.length} 个已移除插件的历史样本，仅保留在采样记录里。`
+    : ''
 
   function flash(message: string): void {
     setNotice(message)
@@ -221,13 +362,8 @@ export function App() {
     }
   }
 
-  function pluginName(id: string): string {
-    return plugins.find((plugin) => plugin.id === id)?.name ?? id
-  }
-
-  function pluginEnabled(id: string): boolean {
-    const plugin = plugins.find((item) => item.id === id)
-    return Boolean(plugin?.enabled && !plugin.error && !plugin.needsPermission)
+  function closeMenu(event: MouseEvent): void {
+    ;(event.currentTarget as HTMLElement).closest('details')?.removeAttribute('open')
   }
 
   useEffect(() => {
@@ -265,298 +401,535 @@ export function App() {
 
   return (
     <div class="rp-page">
-      <header class="rp-head">
-        <div>
-          <p class="rp-eyebrow">
-            独立插件 · 本机实测
-            {fixture && <span class="rp-fixture">夹具预览</span>}
+      <div class="rp-shell">
+        <header class="rp-head">
+          <div class="rp-heading">
+            <p class="rp-eyebrow">
+              资源 · 本机实测
+              {fixture && <span class="rp-fixture">夹具预览</span>}
+            </p>
+            <h1>资源与插件影响</h1>
+            <p class="rp-lede">
+              先判断哪个插件在消耗资源，再把应用自身开销和原始样本留在后面。
+            </p>
+          </div>
+          <div class="rp-actions">
+            <button
+              type="button"
+              class={`rp-icon-btn${loading ? ' is-loading' : ''}`}
+              title="刷新全部数据"
+              aria-label="刷新全部数据"
+              data-testid="refresh"
+              onClick={() => void refreshAll()}
+              disabled={loading}
+            >
+              <Icon name="refresh" size={15} />
+            </button>
+            <button
+              type="button"
+              class="rp-primary"
+              data-testid="benchmark"
+              onClick={() => void runBenchmark()}
+              disabled={benchmarkRunning}
+            >
+              <Icon name="zap" size={14} />
+              {benchmarkRunning ? '基准运行中' : '运行基准'}
+            </button>
+            <details class="rp-more">
+              <summary title="更多操作" aria-label="更多操作">
+                <Icon name="more" size={16} />
+              </summary>
+              <div class="rp-menu">
+                <p class="rp-menu-label">
+                  {baseline
+                    ? `空 Worker 基线 ${formatMs(baseline.bootMs)} / ${formatMs(baseline.runMs)}`
+                    : '尚未采样空 Worker 基线'}
+                </p>
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    closeMenu(event)
+                    void runBaseline()
+                  }}
+                  disabled={baselineRunning}
+                >
+                  {baselineRunning ? '采样中…' : '采样空 Worker 基线'}
+                </button>
+                <button
+                  type="button"
+                  class={confirmClear ? 'is-confirm' : 'is-danger'}
+                  data-testid="clear"
+                  onClick={(event) => {
+                    closeMenu(event)
+                    void clearMetrics()
+                  }}
+                >
+                  {confirmClear ? '确认清空样本' : '清空样本'}
+                </button>
+              </div>
+            </details>
+          </div>
+        </header>
+
+        {notice && <p class="rp-notice">{notice}</p>}
+        {error && <p class="rp-error">{error}</p>}
+        {fixture && (
+          <p class="rp-notice is-muted">
+            当前是夹具预览，数字用于检查布局和口径，不代表真实机器。
           </p>
-          <h1>资源与插件影响</h1>
-          <p class="rp-lede">
-            进程树级 CPU、私有内存、工作集与磁盘 IO；插件命令每次运行记录冷启动、执行、宿主 RPC
-            和运行窗口内的资源增量。
-          </p>
-        </div>
-        <div class="rp-actions">
-          <button type="button" data-testid="refresh" onClick={() => void refreshAll()} disabled={loading}>
-            <Icon name="refresh" />{loading ? '读取中' : '刷新'}
-          </button>
-          <button type="button" data-testid="benchmark" onClick={() => void runBenchmark()} disabled={benchmarkRunning}>
-            <Icon name="zap" />{benchmarkRunning ? '基准运行中' : '运行基准'}
+        )}
+
+        <section class="rp-verdict" aria-label="当前结论">
+          <div class="rp-verdict-copy">
+            <span>当前判断</span>
+            <b>{verdictTitle}</b>
+            <p>{verdictDetail}</p>
+            {verdictNote && <p class="rp-verdict-note">{verdictNote}</p>}
+          </div>
+          <dl class="rp-verdict-facts">
+            <div>
+              <dt>应用私有内存</dt>
+              <dd>{formatBytes(snapshot?.privateBytes ?? 0)}</dd>
+            </div>
+            <div>
+              <dt>进程树 CPU</dt>
+              <dd>{formatPercent(snapshot?.processCpuPercent ?? 0)}</dd>
+            </div>
+            <div>
+              <dt>累计样本（命令 / 会话）</dt>
+              <dd>{totalRuns} / {totalSessions}</dd>
+            </div>
+          </dl>
+        </section>
+
+        <div class="rp-tabs" role="tablist" aria-label="资源视图">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'plugins'}
+            class={tab === 'plugins' ? 'is-active' : ''}
+            data-testid="tab-plugins"
+            onClick={() => setTab('plugins')}
+          >
+            插件影响<span>{pluginRows.length}</span>
           </button>
           <button
             type="button"
-            data-testid="clear"
-            class={confirmClear ? 'is-confirm' : 'is-danger'}
-            onClick={() => void clearMetrics()}
+            role="tab"
+            aria-selected={tab === 'app'}
+            class={tab === 'app' ? 'is-active' : ''}
+            data-testid="tab-app"
+            onClick={() => setTab('app')}
           >
-            <Icon name="trash" />{confirmClear ? '确认清空' : '清空样本'}
+            应用占用
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={tab === 'records'}
+            class={tab === 'records' ? 'is-active' : ''}
+            data-testid="tab-records"
+            onClick={() => setTab('records')}
+          >
+            采样记录<span>{recent.length + panelRecent.length}</span>
           </button>
         </div>
-      </header>
 
-      {notice && <p class="rp-notice">{notice}</p>}
-      {error && <p class="rp-error">{error}</p>}
-      {fixture && (
-        <p class="rp-notice is-muted">
-          当前是夹具预览，数字用于检查布局和口径，不代表真实机器；在文溯插件面板中打开才会读取宿主 RPC。
-        </p>
-      )}
-
-      <section class="rp-cards" aria-label="当前资源">
-        <article class="rp-card" data-testid="resource-card">
-          <Icon name="cpu" size={16} /><span>CPU 整机占比</span>
-          <b>{formatPercent(snapshot?.machineCpuPercent ?? 0)}</b>
-          <small>进程树 {formatPercent(snapshot?.processCpuPercent ?? 0)} 单核当量 / {snapshot?.cpuCount ?? 0} 核</small>
-        </article>
-        <article class="rp-card" data-testid="resource-card">
-          <Icon name="memory" size={16} /><span>私有内存</span>
-          <b>{formatBytes(snapshot?.privateBytes ?? 0)}</b>
-          <small>工作集 {formatBytes(snapshot?.workingSetBytes ?? 0)}</small>
-        </article>
-        <article class="rp-card" data-testid="resource-card">
-          <Icon name="disk" size={16} /><span>磁盘吞吐</span>
-          <b>{formatBytes((snapshot?.readBytesPerSec ?? 0) + (snapshot?.writtenBytesPerSec ?? 0))}/s</b>
-          <small>读 {formatBytes(snapshot?.readBytesPerSec ?? 0)}/s · 写 {formatBytes(snapshot?.writtenBytesPerSec ?? 0)}/s</small>
-        </article>
-        <article class="rp-card" data-testid="resource-card">
-          <Icon name="boxes" size={16} /><span>进程数</span>
-          <b>{snapshot?.processes.length ?? 0}</b>
-          <small>应用 PID {snapshot?.appPid ?? '—'}</small>
-        </article>
-        <article class="rp-card" data-testid="resource-card">
-          <Icon name="clock" size={16} /><span>应用运行</span>
-          <b>{formatDuration(snapshot?.uptimeSecs ?? 0)}</b>
-          <small>系统 CPU {formatPercent(snapshot?.systemCpuPercent ?? 0)}</small>
-        </article>
-        <article class="rp-card" data-testid="resource-card">
-          <Icon name="activity" size={16} /><span>系统内存</span>
-          <b>{formatPercent(systemMemoryPercent)}</b>
-          <small>{formatBytes(snapshot?.systemMemoryUsed ?? 0)} / {formatBytes(snapshot?.systemMemoryTotal ?? 0)}</small>
-        </article>
-      </section>
-
-      <section class="rp-panels">
-        <article class="rp-panel">
-          <header><span>CPU · 最近 {cpuHistory.length} 次采样</span><time>{formatTime(snapshot?.sampledAt ?? 0)}</time></header>
-          <svg class="rp-spark" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
-            <polyline points={sparkline(cpuHistory)} />
-          </svg>
-          <p class="rp-panel-foot">整机占比；进程树峰值按 {snapshot?.cpuCount ?? 0} 核归一化。</p>
-        </article>
-        <article class="rp-panel">
-          <header><span>私有内存 · MiB</span><time>{formatBytes(snapshot?.privateBytes ?? 0)}</time></header>
-          <svg class="rp-spark is-memory" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
-            <polyline points={sparkline(memoryHistory)} />
-          </svg>
-          <p class="rp-panel-foot">Windows PrivateUsage 求和；不含共享 DLL 重复计算。</p>
-        </article>
-        <article class="rp-panel">
-          <header><span>进程树</span><time>{processHistory.at(-1) ?? 0} 个</time></header>
-          <svg class="rp-spark is-process" viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true">
-            <polyline points={sparkline(processHistory)} />
-          </svg>
-          <p class="rp-panel-foot">文溯本体 + WebView2 浏览器/渲染/GPU/工具进程。</p>
-        </article>
-      </section>
-
-      <section class="rp-panel">
-        <header><span>进程明细</span><time>按私有内存排序</time></header>
-        <div class="rp-table-wrap">
-          <table class="rp-table">
-            <thead>
-              <tr>
-                <th>PID</th><th>进程</th><th>角色</th><th>CPU</th><th>CPU 时间</th>
-                <th>私有内存</th><th>工作集</th><th>读 / 写</th><th>运行</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(snapshot?.processes ?? []).map((process) => (
-                <tr key={process.pid}>
-                  <td class="is-mono">{process.pid}</td>
-                  <td class="is-name" title={process.name}>{process.name}</td>
-                  <td><span class={`rp-role is-${process.role}`}>{roleLabel(process.role)}</span></td>
-                  <td class="is-mono">{formatPercent(process.cpuPercent)}</td>
-                  <td class="is-mono">{formatMs(process.cpuTimeMs)}</td>
-                  <td class="is-mono">{formatBytes(process.privateBytes)}</td>
-                  <td class="is-mono">{formatBytes(process.workingSetBytes)}</td>
-                  <td class="is-mono">{formatBytes(process.readBytes)} / {formatBytes(process.writtenBytes)}</td>
-                  <td class="is-mono">{formatDuration(process.runTimeSecs)}</td>
-                </tr>
+        {tab === 'plugins' && (
+          <section class="rp-plugin-layout" aria-label="插件影响">
+            <aside class="rp-plugin-list">
+              <header>
+                <span>按影响排序</span>
+                <small>命令与面板取较高一档</small>
+              </header>
+              {pluginRows.map((row, index) => (
+                <button
+                  type="button"
+                  class={`rp-plugin-row${selected?.id === row.id ? ' is-active' : ''}`}
+                  key={row.id}
+                  data-testid="command-row"
+                  onClick={() => setSelectedPluginId(row.id)}
+                >
+                  <span class="rp-rank">{String(index + 1).padStart(2, '0')}</span>
+                  <span class="rp-plugin-main">
+                    <b>{row.name}</b>
+                    <small>
+                      {row.id}
+                      {!row.installed ? ' · 已移除，仅历史样本' : !row.enabled && ' · 未启用'}
+                    </small>
+                  </span>
+                  <span class="rp-plugin-metrics">
+                    <span>执行 <b>{row.command ? formatMs(row.netRun) : '—'}</b></span>
+                    <span>面板 <b>{row.rendererPerMin ? `${formatMs(row.rendererPerMin)}/min` : '—'}</b></span>
+                  </span>
+                  <span class={`rp-severity is-${row.tone}`}>{toneLabel(row.tone)}</span>
+                </button>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-
-      <section class="rp-panel">
-        <header>
-          <span>插件影响 · 命令运行</span>
-          {baseline ? (
-            <time>空 Worker 基线 {formatMs(baseline.bootMs)} / {formatMs(baseline.runMs)}</time>
-          ) : (
-            <button type="button" class="rp-link" onClick={() => void runBaseline()} disabled={baselineRunning}>
-              {baselineRunning ? '采样中…' : '采样空 Worker 基线'}
-            </button>
-          )}
-        </header>
-        <p class="rp-method">
-          “渲染 CPU”取运行窗口内 WebView2 渲染进程中 CPU 时间增量最大的那个；Worker 与界面共享
-          渲染进程，所以它包含同窗口的界面绘制。“树 CPU”是整棵进程树的累计 CPU 时间差，含 GPU、
-          网络与后台服务，只作共享成本参考。执行 p50 来自 Worker 内部，已包含宿主 RPC 等待。
-        </p>
-        <div class="rp-table-wrap">
-          <table class="rp-table">
-            <thead>
-              <tr>
-                <th>插件</th><th>运行</th><th>冷启动 p50</th><th>净启动</th>
-                <th>执行 p50 / p95</th><th>净执行</th><th>渲染 CPU p50 / p95</th>
-                <th>树 CPU p50 / p95</th><th>内存变化 p50 树 / 渲染</th>
-                <th>结果 p50</th><th>影响</th><th>最近错误</th>
-              </tr>
-            </thead>
-            <tbody>
-              {summary.map((item) => {
-                const run = netRun(item, baseline)
-                return (
-                  <tr key={item.pluginId} data-testid="command-row">
-                    <td class="is-name">
-                      <b>{pluginName(item.pluginId)}</b>
-                      <small>{item.pluginId}{!pluginEnabled(item.pluginId) && ' · 未启用'}</small>
-                    </td>
-                    <td class="is-mono">{item.runs}{item.failedRuns > 0 && <small> · 失败 {item.failedRuns}</small>}</td>
-                    <td class="is-mono">{formatMs(item.bootP50Ms)}</td>
-                    <td class="is-mono">{formatMs(netBoot(item, baseline))}</td>
-                    <td class="is-mono">{formatMs(item.runP50Ms)} / {formatMs(item.runP95Ms)}</td>
-                    <td class="is-mono">{formatMs(run)}</td>
-                    <td class="is-mono">{formatMs(item.rendererCpuP50Ms)} / {formatMs(item.rendererCpuP95Ms)}</td>
-                    <td class="is-mono">{formatMs(item.cpuP50Ms)} / {formatMs(item.cpuP95Ms)}</td>
-                    <td class="is-mono">{formatSignedBytes(item.memoryDeltaP50Bytes)} / {formatSignedBytes(item.rendererMemoryDeltaP50Bytes)}</td>
-                    <td class="is-mono">{formatBytes(item.resultP50Bytes)}</td>
-                    <td><span class={`rp-impact is-${impactTone(run)}`}>{impactLabel(run)}</span></td>
-                    <td class="is-error" title={item.lastError}>{item.lastError || '—'}</td>
-                  </tr>
-                )
-              })}
-              {!summary.length && (
-                <tr><td colspan={12} class="rp-empty">还没有插件运行样本。打开一篇笔记运行插件命令，或点「运行基准」。</td></tr>
+              {!pluginRows.length && (
+                <div class="rp-empty-state">
+                  <b>还没有插件样本</b>
+                  <span>点「运行基准」，或在笔记里打开插件面板后再回来。</span>
+                </div>
               )}
-            </tbody>
-          </table>
-        </div>
-        <p class="rp-method">
-          “净启动 / 净执行”扣除空 Worker 基线；内存变化是运行前后应用私有内存差，受 GC 与
-          WebView2 缓存影响，只作方向参考。影响等级按净执行时间划分（&lt;30ms 低、30–119ms 中、
-          ≥120ms 高），不按多线程 CPU 时间划分。
-        </p>
-      </section>
+            </aside>
 
-      <section class="rp-panel">
-        <header><span>插件面板会话</span><time>{panelRecent.length} 条最近记录</time></header>
-        <p class="rp-method">
-          面板包括 GitPane / WeekPane 工作台、地图和通用沙箱 iframe。会话按可见时间记录；
-          CPU/分钟取“会话内进程树 CPU 增量 ÷ 打开时长”，再对 ≥2s 会话取 p50；短会话和开发期
-          热重载仍计入会话数与累计时长，但不参与速率；如果某个面板只有 &lt;2s 会话，速率显示
-          “—”，影响标为“样本不足”，不外推。面板影响等级按渲染 CPU/分钟划分
-          （&lt;1.5s 低、1.5–4.99s 中、≥5s 高），不按整棵进程树。
-        </p>
-        <div class="rp-table-wrap">
-          <table class="rp-table">
-            <thead>
-              <tr>
-                <th>插件 / 面板</th><th>会话</th><th>累计打开</th><th>加载 p50</th>
-                <th>渲染 CPU/分钟</th><th>树 CPU/分钟</th><th>内存变化 p50 树 / 渲染</th>
-                <th>影响</th><th>最近错误</th>
-              </tr>
-            </thead>
-            <tbody>
-              {panelSummary.map((item) => (
-                <tr key={`${item.pluginId}:${item.panelId}`} data-testid="panel-row">
-                  <td class="is-name"><b>{pluginName(item.pluginId)}</b><small>{item.panelId}</small></td>
-                  <td class="is-mono" title={`${item.ratedSessions}/${item.sessions} 个会话达到 2s`}>{item.sessions}</td>
-                  <td class="is-mono">{formatDuration(item.totalOpenMs / 1000)}</td>
-                  <td class="is-mono">{formatMs(item.loadP50Ms)}</td>
-                  <td class="is-mono" title={item.ratedSessions ? '' : '暂无 ≥2s 会话'}>
-                    {item.ratedSessions ? `${formatMs(item.rendererCpuPerMinMs)}/min` : '—'}
-                  </td>
-                  <td class="is-mono" title={item.ratedSessions ? '' : '暂无 ≥2s 会话'}>
-                    {item.ratedSessions ? `${formatMs(item.cpuPerMinMs)}/min` : '—'}
-                  </td>
-                  <td class="is-mono">{formatSignedBytes(item.memoryDeltaP50Bytes)} / {formatSignedBytes(item.rendererMemoryDeltaP50Bytes)}</td>
-                  <td><span class={`rp-impact is-${panelTone(item)}`}>{panelImpact(item)}</span></td>
-                  <td class="is-error" title={item.lastError}>{item.lastError || '—'}</td>
-                </tr>
-              ))}
-              {!panelSummary.length && (
-                <tr><td colspan={9} class="rp-empty">还没有面板会话样本。打开 GitPane、WeekPane 或地图面板后再回来。</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </section>
+            {selected ? (
+              <article class="rp-inspect">
+                <header class="rp-inspect-head">
+                  <div>
+                    <h2>{selected.name}</h2>
+                    <p>
+                      {selected.id}
+                      {!selected.installed ? ' · 已移除，仅历史样本' : !selected.enabled && ' · 未启用'}
+                    </p>
+                  </div>
+                  <span class={`rp-severity is-${selected.tone}`}>{toneLabel(selected.tone)}</span>
+                </header>
+                <p class="rp-inspect-note">
+                  命令净执行扣除了空 Worker 基线；面板看渲染 CPU/分钟，不把整棵进程树的共享成本算成插件独占。
+                </p>
 
-      <section class="rp-panel">
-        <header><span>最近面板会话</span><time>{panelRecent.length} 条</time></header>
-        <div class="rp-table-wrap">
-          <table class="rp-table is-recent">
-            <thead>
-              <tr>
-                <th>打开时间</th><th>插件 / 面板</th><th>时长</th><th>加载</th>
-                <th>渲染 CPU</th><th>树 CPU</th><th>读 / 写</th><th>内存树 / 渲染</th><th>备注</th>
-              </tr>
-            </thead>
-            <tbody>
-              {panelRecent.map((session) => (
-                <tr key={session.id}>
-                  <td class="is-mono">{formatTime(session.openedAt)}</td>
-                  <td class="is-name"><b>{pluginName(session.pluginId)}</b><small>{session.panelId}{session.noteId && ` · ${session.noteId}`}</small></td>
-                  <td class="is-mono">{formatDuration(session.durationMs / 1000)}</td>
-                  <td class="is-mono">{formatMs(session.loadMs)}</td>
-                  <td class="is-mono">{formatMs(session.rendererCpuMs)}</td>
-                  <td class="is-mono">{formatMs(session.cpuMs)}</td>
-                  <td class="is-mono">{formatBytes(session.readBytes)} / {formatBytes(session.writeBytes)}</td>
-                  <td class="is-mono">{formatSignedBytes(session.memoryDeltaBytes)} / {formatSignedBytes(session.rendererMemoryDeltaBytes)}</td>
-                  <td class="is-error" title={session.error}>{session.error || '—'}</td>
-                </tr>
-              ))}
-              {!panelRecent.length && <tr><td colspan={9} class="rp-empty">暂无面板会话记录。</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                <div class="rp-meters">
+                  <div class="rp-meter">
+                    <div class="rp-meter-head">
+                      <span>命令净执行 p50</span>
+                      <b>{selected.command ? formatMs(selected.netRun) : '—'}</b>
+                    </div>
+                    <div class="rp-meter-track">
+                      <span class="rp-meter-fill" style={{ width: meterWidth(selected.netRun, maxCommand) }} />
+                    </div>
+                    <p>
+                      {selected.command
+                        ? `${selected.command.runs} 次运行${selected.command.failedRuns ? ` · ${selected.command.failedRuns} 次失败` : ''}；阈值 30 / 120 ms`
+                        : '还没有命令运行样本'}
+                    </p>
+                  </div>
+                  <div class="rp-meter">
+                    <div class="rp-meter-head">
+                      <span>面板渲染 CPU/分钟</span>
+                      <b>{selected.rendererPerMin ? `${formatMs(selected.rendererPerMin)}/min` : '—'}</b>
+                    </div>
+                    <div class="rp-meter-track">
+                      <span class="rp-meter-fill" style={{ width: meterWidth(selected.rendererPerMin, maxPanel) }} />
+                    </div>
+                    <p>
+                      {selected.panels.length
+                        ? `${selected.panels.reduce((sum, panel) => sum + panel.sessions, 0)} 次会话；阈值 1.5 / 5 s/min`
+                        : '还没有面板会话样本'}
+                    </p>
+                  </div>
+                </div>
 
-      <section class="rp-panel">
-        <header><span>最近运行</span><time>{recent.length} 条</time></header>
-        <div class="rp-table-wrap">
-          <table class="rp-table is-recent">
-            <thead>
-              <tr>
-                <th>时间</th><th>插件 / 命令</th><th>状态</th><th>墙钟</th><th>启动</th>
-                <th>执行</th><th>宿主</th><th>渲染 CPU</th><th>树 CPU</th><th>读 / 写</th><th>内存树 / 渲染</th><th>结果</th>
-              </tr>
-            </thead>
-            <tbody>
-              {recent.map((run) => (
-                <tr key={run.id}>
-                  <td class="is-mono">{formatTime(run.startedAt)}</td>
-                  <td class="is-name"><b>{pluginName(run.pluginId)}</b><small>{run.commandId}{run.noteId && ` · ${run.noteId}`}</small></td>
-                  <td><span class={`rp-impact ${run.ok ? 'is-low' : 'is-high'}`}>{run.ok ? '成功' : '失败'}</span></td>
-                  <td class="is-mono">{formatMs(run.wallMs)}</td>
-                  <td class="is-mono">{formatMs(run.workerBootMs)}</td>
-                  <td class="is-mono">{formatMs(run.runMs)}</td>
-                  <td class="is-mono">{formatMs(run.hostMs)}</td>
-                  <td class="is-mono">{formatMs(run.rendererCpuMs)}</td>
-                  <td class="is-mono">{formatMs(run.cpuMs)}</td>
-                  <td class="is-mono">{formatBytes(run.readBytes)} / {formatBytes(run.writeBytes)}</td>
-                  <td class="is-mono">{formatSignedBytes(run.memoryDeltaBytes)} / {formatSignedBytes(run.rendererMemoryDeltaBytes)}</td>
-                  <td class="is-mono">{formatBytes(run.resultBytes)}</td>
-                </tr>
-              ))}
-              {!recent.length && <tr><td colspan={12} class="rp-empty">暂无运行记录。</td></tr>}
-            </tbody>
-          </table>
-        </div>
-      </section>
+                <section class="rp-block">
+                  <header>
+                    <h3>命令运行</h3>
+                    <small>{selected.command ? 'p50 / p95' : '无样本'}</small>
+                  </header>
+                  {selected.command ? (
+                    <dl class="rp-facts">
+                      <div><dt>冷启动 p50</dt><dd>{formatMs(selected.command.bootP50Ms)}</dd></div>
+                      <div><dt>净启动</dt><dd>{formatMs(netBoot(selected.command, baseline))}</dd></div>
+                      <div><dt>执行 p95</dt><dd>{formatMs(selected.command.runP95Ms)}</dd></div>
+                      <div><dt>墙钟 p95</dt><dd>{formatMs(selected.command.wallP95Ms)}</dd></div>
+                      <div><dt>渲染 CPU p50 / p95</dt><dd>{formatMs(selected.command.rendererCpuP50Ms)} / {formatMs(selected.command.rendererCpuP95Ms)}</dd></div>
+                      <div><dt>树 CPU p50 / p95</dt><dd>{formatMs(selected.command.cpuP50Ms)} / {formatMs(selected.command.cpuP95Ms)}</dd></div>
+                      <div><dt>私有内存变化 p50</dt><dd>{formatSignedBytes(selected.command.memoryDeltaP50Bytes)}</dd></div>
+                      <div><dt>结果 p50</dt><dd>{formatBytes(selected.command.resultP50Bytes)}</dd></div>
+                    </dl>
+                  ) : (
+                    <p class="rp-inline-empty">没有可用的命令样本。</p>
+                  )}
+                </section>
+
+                <section class="rp-block">
+                  <header>
+                    <h3>面板</h3>
+                    <small>{selected.panels.length} 个</small>
+                  </header>
+                  {selected.panels.map((panel) => (
+                    <div class="rp-panel-item" key={`${panel.pluginId}:${panel.panelId}`} data-testid="panel-row">
+                      <div>
+                        <b>{panel.panelId}</b>
+                        <small>{panel.sessions} 次会话 · 累计打开 {formatDuration(panel.totalOpenMs / 1000)}</small>
+                      </div>
+                      <div class="rp-panel-metrics">
+                        <span>加载 {formatMs(panel.loadP50Ms)}</span>
+                        <span>{panel.ratedSessions ? `渲染 ${formatMs(panel.rendererCpuPerMinMs)}/min` : '样本不足'}</span>
+                        <span class={`rp-severity is-${panelTone(panel)}`}>{panelImpact(panel)}</span>
+                      </div>
+                    </div>
+                  ))}
+                  {!selected.panels.length && <p class="rp-inline-empty">打开 GitPane、WeekPane 或其他插件面板后会出现会话。</p>}
+                </section>
+
+                <section class="rp-block">
+                  <header>
+                    <h3>最近活动</h3>
+                    <small>{selectedActivity.length ? '最新在前' : '无记录'}</small>
+                  </header>
+                  {selectedActivity.length ? (
+                    <ul class="rp-activity">
+                      {selectedActivity.map((item) => (
+                        <li key={item.key}>
+                          <time>{formatTime(item.at)}</time>
+                          <span>
+                            <b>{item.title}</b>
+                            <small>{item.kind} · {item.meta}</small>
+                          </span>
+                          <em class={`is-${item.tone}`}>{item.value}</em>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p class="rp-inline-empty">没有最近记录。</p>
+                  )}
+                </section>
+
+                {selected.lastError && (
+                  <p class="rp-inspect-error" title={selected.lastError}>{selected.lastError}</p>
+                )}
+              </article>
+            ) : (
+              <div class="rp-inspect is-empty">
+                <b>选一个插件看细节</b>
+                <span>左侧列表会按影响从高到低排列。</span>
+              </div>
+            )}
+          </section>
+        )}
+
+        {tab === 'records' && (
+          <section class="rp-records" aria-label="采样记录">
+            <header class="rp-records-head">
+              <div class="rp-seg" role="tablist" aria-label="记录类型">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={recordFilter === 'commands'}
+                  class={recordFilter === 'commands' ? 'is-active' : ''}
+                  onClick={() => setRecordFilter('commands')}
+                >
+                  命令 {recent.length}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={recordFilter === 'panels'}
+                  class={recordFilter === 'panels' ? 'is-active' : ''}
+                  onClick={() => setRecordFilter('panels')}
+                >
+                  面板 {panelRecent.length}
+                </button>
+              </div>
+              <span>最近样本 · 最新在前</span>
+            </header>
+
+            {recordFilter === 'commands' ? (
+              <div class="rp-table-wrap rp-record-table">
+                <table class="rp-table">
+                  <thead>
+                    <tr>
+                      <th>时间</th><th>插件 / 命令</th><th>状态</th><th>墙钟</th><th>启动</th>
+                      <th>执行</th><th>宿主</th><th>渲染 CPU</th><th>树 CPU</th><th>读 / 写</th><th>内存树 / 渲染</th><th>结果</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recent.map((run) => (
+                      <tr key={run.id}>
+                        <td class="is-mono">{formatTime(run.startedAt)}</td>
+                        <td class="is-name"><b>{pluginName(run.pluginId)}</b><small>{run.commandId}{run.noteId && ` · ${run.noteId}`}</small></td>
+                        <td><span class={`rp-severity is-${run.ok ? 'low' : 'high'}`}>{run.ok ? '成功' : '失败'}</span></td>
+                        <td class="is-mono">{formatMs(run.wallMs)}</td>
+                        <td class="is-mono">{formatMs(run.workerBootMs)}</td>
+                        <td class="is-mono">{formatMs(run.runMs)}</td>
+                        <td class="is-mono">{formatMs(run.hostMs)}</td>
+                        <td class="is-mono">{formatMs(run.rendererCpuMs)}</td>
+                        <td class="is-mono">{formatMs(run.cpuMs)}</td>
+                        <td class="is-mono">{formatBytes(run.readBytes)} / {formatBytes(run.writeBytes)}</td>
+                        <td class="is-mono">{formatSignedBytes(run.memoryDeltaBytes)} / {formatSignedBytes(run.rendererMemoryDeltaBytes)}</td>
+                        <td class="is-mono">{formatBytes(run.resultBytes)}</td>
+                      </tr>
+                    ))}
+                    {!recent.length && <tr><td colspan={12} class="rp-empty">暂无运行记录。运行基准或执行插件命令后会出现。</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <div class="rp-table-wrap rp-record-table">
+                <table class="rp-table">
+                  <thead>
+                    <tr>
+                      <th>打开时间</th><th>插件 / 面板</th><th>时长</th><th>加载</th>
+                      <th>渲染 CPU</th><th>树 CPU</th><th>读 / 写</th><th>内存树 / 渲染</th><th>备注</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {panelRecent.map((session) => (
+                      <tr key={session.id}>
+                        <td class="is-mono">{formatTime(session.openedAt)}</td>
+                        <td class="is-name"><b>{pluginName(session.pluginId)}</b><small>{session.panelId}{session.noteId && ` · ${session.noteId}`}</small></td>
+                        <td class="is-mono">{formatDuration(session.durationMs / 1000)}</td>
+                        <td class="is-mono">{formatMs(session.loadMs)}</td>
+                        <td class="is-mono">{formatMs(session.rendererCpuMs)}</td>
+                        <td class="is-mono">{formatMs(session.cpuMs)}</td>
+                        <td class="is-mono">{formatBytes(session.readBytes)} / {formatBytes(session.writeBytes)}</td>
+                        <td class="is-mono">{formatSignedBytes(session.memoryDeltaBytes)} / {formatSignedBytes(session.rendererMemoryDeltaBytes)}</td>
+                        <td class="is-error" title={session.error}><span class="rp-error-text">{session.error || '—'}</span></td>
+                      </tr>
+                    ))}
+                    {!panelRecent.length && <tr><td colspan={9} class="rp-empty">暂无面板会话记录。</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <details class="rp-disclosure">
+              <summary>
+                <span>测量口径</span>
+                <small>命令、面板与影响等级</small>
+                <Icon name="chevron" size={12} />
+              </summary>
+              <div class="rp-method">
+                <p>
+                  命令影响按净执行时间划分：&lt;30ms 低、30–119ms 中、≥120ms 高；净启动/净执行扣除空 Worker 基线。
+                  执行时间包含插件发起的宿主 RPC 等待。
+                </p>
+                <p>
+                  面板影响按渲染 CPU/分钟划分：&lt;1.5s 低、1.5–4.99s 中、≥5s 高；只对 ≥2s 会话取 p50。
+                  Worker 与界面共享 WebView2 renderer，树 CPU 还含 GPU、网络和后台服务，都只作共享成本参考。
+                </p>
+              </div>
+            </details>
+          </section>
+        )}
+
+        {tab === 'app' && (
+          <section class="rp-app-layout" aria-label="应用占用">
+            <article class="rp-app-hero">
+              <header>
+                <span>应用自身</span>
+                <small>每 2 秒采样</small>
+              </header>
+              <div class="rp-app-value">
+                <b>{formatBytes(snapshot?.privateBytes ?? 0)}</b>
+                <span>私有内存</span>
+              </div>
+              <svg class="rp-spark is-memory" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
+                <polyline points={sparkline(memoryHistory)} />
+              </svg>
+              <dl class="rp-stat-grid">
+                <div data-testid="resource-card">
+                  <dt>CPU 整机占比</dt>
+                  <dd>{formatPercent(snapshot?.machineCpuPercent ?? 0)}</dd>
+                  <small>进程树 {formatPercent(snapshot?.processCpuPercent ?? 0)} 单核 / {snapshot?.cpuCount ?? 0} 核</small>
+                </div>
+                <div data-testid="resource-card">
+                  <dt>私有内存</dt>
+                  <dd>{formatBytes(snapshot?.privateBytes ?? 0)}</dd>
+                  <small>工作集 {formatBytes(snapshot?.workingSetBytes ?? 0)}</small>
+                </div>
+                <div data-testid="resource-card">
+                  <dt>磁盘吞吐</dt>
+                  <dd>{formatBytes((snapshot?.readBytesPerSec ?? 0) + (snapshot?.writtenBytesPerSec ?? 0))}/s</dd>
+                  <small>读 {formatBytes(snapshot?.readBytesPerSec ?? 0)}/s · 写 {formatBytes(snapshot?.writtenBytesPerSec ?? 0)}/s</small>
+                </div>
+                <div data-testid="resource-card">
+                  <dt>进程数</dt>
+                  <dd>{snapshot?.processes.length ?? 0}</dd>
+                  <small>应用 PID {snapshot?.appPid ?? '—'}</small>
+                </div>
+                <div data-testid="resource-card">
+                  <dt>应用运行</dt>
+                  <dd>{formatDuration(snapshot?.uptimeSecs ?? 0)}</dd>
+                  <small>系统 CPU {formatPercent(snapshot?.systemCpuPercent ?? 0)}</small>
+                </div>
+                <div data-testid="resource-card">
+                  <dt>系统内存</dt>
+                  <dd>{formatPercent(systemMemoryPercent)}</dd>
+                  <small>{formatBytes(snapshot?.systemMemoryUsed ?? 0)} / {formatBytes(snapshot?.systemMemoryTotal ?? 0)}</small>
+                </div>
+              </dl>
+            </article>
+
+            <aside class="rp-app-side">
+              <header>
+                <h3>进程角色</h3>
+                <small>{appRoles.reduce((sum, role) => sum + role.count, 0)} 个进程</small>
+              </header>
+              <div class="rp-role-list">
+                {appRoles.map((role) => (
+                  <div class="rp-role-row" key={role.role}>
+                    <span>{roleLabel(role.role)}</span>
+                    <small>{role.count} 个 · {formatPercent(role.cpuPercent)}</small>
+                    <b>{formatBytes(role.privateBytes)}</b>
+                  </div>
+                ))}
+              </div>
+              <p class="rp-side-note">
+                文溯本体和 WebView2 共享一棵进程树；这里的数字是方向参考，不是单插件独占。
+              </p>
+            </aside>
+
+            <section class="rp-charts" aria-label="历史曲线">
+              <article class="rp-chart">
+                <header><span>CPU</span><b>{formatPercent(snapshot?.machineCpuPercent ?? 0)}</b></header>
+                <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
+                  <polyline points={sparkline(cpuHistory)} />
+                </svg>
+                <p>最近 {cpuHistory.length} 次采样 · 整机占比</p>
+              </article>
+              <article class="rp-chart">
+                <header><span>私有内存</span><b>{formatBytes(snapshot?.privateBytes ?? 0)}</b></header>
+                <svg class="is-memory" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
+                  <polyline points={sparkline(memoryHistory)} />
+                </svg>
+                <p>Windows PrivateUsage 求和</p>
+              </article>
+              <article class="rp-chart">
+                <header><span>进程树</span><b>{processHistory.at(-1) ?? 0}</b></header>
+                <svg class="is-process" viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
+                  <polyline points={sparkline(processHistory)} />
+                </svg>
+                <p>本体 + WebView2 浏览器/渲染/GPU/工具</p>
+              </article>
+            </section>
+
+            <details class="rp-disclosure">
+              <summary>
+                <span>进程明细</span>
+                <small>{snapshot?.processes.length ?? 0} 个 · 按私有内存排序</small>
+                <Icon name="chevron" size={12} />
+              </summary>
+              <div class="rp-table-wrap">
+                <table class="rp-table">
+                  <thead>
+                    <tr>
+                      <th>PID</th><th>进程</th><th>角色</th><th>CPU</th><th>CPU 时间</th>
+                      <th>私有内存</th><th>工作集</th><th>读 / 写</th><th>运行</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(snapshot?.processes ?? []).map((process) => (
+                      <tr key={process.pid}>
+                        <td class="is-mono">{process.pid}</td>
+                        <td class="is-name" title={process.name}>{process.name}</td>
+                        <td><span class={`rp-role is-${process.role}`}>{roleLabel(process.role)}</span></td>
+                        <td class="is-mono">{formatPercent(process.cpuPercent)}</td>
+                        <td class="is-mono">{formatMs(process.cpuTimeMs)}</td>
+                        <td class="is-mono">{formatBytes(process.privateBytes)}</td>
+                        <td class="is-mono">{formatBytes(process.workingSetBytes)}</td>
+                        <td class="is-mono">{formatBytes(process.readBytes)} / {formatBytes(process.writtenBytes)}</td>
+                        <td class="is-mono">{formatDuration(process.runTimeSecs)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </details>
+          </section>
+        )}
+
+      </div>
     </div>
   )
 }
