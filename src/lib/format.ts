@@ -21,9 +21,17 @@ export function formatPercent(value: number): string {
   return `${Math.max(0, Number.isFinite(value) ? value : 0).toFixed(1)}%`
 }
 
+// A formatter per call costs real milliseconds on the first paint (7+ calls).
+const TIME_FORMAT = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+})
+
 export function formatTime(timestamp: number): string {
   if (!timestamp) return '—'
-  return new Date(timestamp).toLocaleTimeString('zh-CN', { hour12: false })
+  return TIME_FORMAT.format(timestamp)
 }
 
 export function formatDuration(seconds: number): string {

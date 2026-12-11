@@ -2,6 +2,9 @@ import { render } from 'preact'
 
 import { App } from './App'
 import { isEmbedded, onTheme, ready } from './lib/transport'
+import { trace } from './lib/trace'
+
+trace('module', { embedded: isEmbedded() })
 
 const THEMES = ['neutral', 'warm', 'graphite', 'noblue']
 const params = new URLSearchParams(window.location.search)
@@ -85,8 +88,10 @@ async function boot(): Promise<void> {
   booting = true
   window.clearTimeout(bootTimer)
   await stylesReady()
+  trace('styles-ready')
   booted = true
   render(<App />, root as HTMLElement)
+  trace('render')
 }
 
 const fixture = params.has('fixture') || !embedded
@@ -98,10 +103,11 @@ if (fixture) {
   void boot()
 } else if (embedded) {
   onTheme((theme) => {
+    trace('theme', { theme: theme.theme, mode: theme.mode })
     applyTheme(theme.theme, theme.mode, theme.tokens['--shell-surface'])
     applyTokens(theme.tokens)
     void boot()
   })
-  void ready()
+  void ready().then(() => trace('ready'))
   bootTimer = window.setTimeout(() => void boot(), 300)
 }

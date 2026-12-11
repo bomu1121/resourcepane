@@ -180,7 +180,7 @@ try {
       cards: document.querySelectorAll('[data-testid="resource-card"]').length,
       commandRows: document.querySelectorAll('[data-testid="command-row"]').length,
       panelRows: document.querySelectorAll('[data-testid="panel-row"]').length,
-      activeTab: document.querySelector('.rp-tabs button.is-active')?.textContent || '',
+      activeTab: document.querySelector('.rb-seg button.is-active')?.textContent || '',
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       fixture: document.body.innerText.includes('夹具预览'),
       baseline: document.body.innerText.includes('空 Worker 基线'),
@@ -188,7 +188,7 @@ try {
     }))()`,
   )
   assert(state.title === '资源与插件影响', 'ResourcePane title is missing', state)
-  assert(state.activeTab.includes('插件影响'), 'Plugin impact should be the default tab', state)
+  assert(state.activeTab.includes('总览'), 'Overview should be the default tab', state)
   assert(state.commandRows >= 2, 'Expected plugin rows', state)
   assert(state.panelRows >= 1, 'Expected selected plugin panel rows', state)
   assert(state.fixture, 'Fixture banner is missing', state)
@@ -210,13 +210,13 @@ try {
     `(() => ({
       cards: document.querySelectorAll('[data-testid="resource-card"]').length,
       charts: document.querySelectorAll('.rp-chart').length,
-      processOpen: document.querySelector('.rp-app-layout details')?.open || false,
+      roles: document.querySelectorAll('.rb-role-row').length,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }))()`,
   )
   assert(appState.cards === 6, 'Expected six application metrics', appState)
   assert(appState.charts === 3, 'Expected three history charts', appState)
-  assert(!appState.processOpen, 'Process detail should start collapsed', appState)
+  assert(appState.roles >= 2, 'Expected process roles in the app view', appState)
   assert(appState.overflow <= 1, 'Application view overflows horizontally', appState)
   await screenshot(cdp, 'app.png')
 
