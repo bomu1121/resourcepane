@@ -50,6 +50,10 @@ export function markPainted(): void {
   pane.markPainted()
 }
 
+export function markHydrated(): void {
+  pane.markHydrated()
+}
+
 export function rpc<T>(method: RpcMethod, params: RpcParams = {}, timeoutMs = 60_000): Promise<T> {
   if (mockHandler) return Promise.resolve(mockHandler(method, params) as T)
   if (!embedded()) {

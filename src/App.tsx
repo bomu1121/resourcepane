@@ -10,7 +10,7 @@ import {
   roleLabel,
 } from './lib/format'
 import { QuietLoad } from './lib/quiet-load'
-import { isEmbedded, markPainted, onActive, rpc } from './lib/transport'
+import { isEmbedded, markHydrated, markPainted, onActive, rpc } from './lib/transport'
 import { trace } from './lib/trace'
 import type {
   BenchmarkResult,
@@ -35,6 +35,9 @@ const ICONS: Record<string, string[]> = {
   trash: ['M4 7h16', 'M9 7V4h6v3', 'M6 7l1 14h10l1-14', 'M10 11v6M14 11v6'],
   more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
   chevron: ['M6 9l6 6 6-6'],
+  overview: ['M4 4h7v7H4z', 'M13 4h7v4h-7z', 'M13 10h7v10h-7z', 'M4 13h7v7H4z'],
+  app: ['M4 5h16v14H4z', 'M4 9h16', 'M8 7h.01M11 7h.01'],
+  records: ['M5 6h14M5 12h14M5 18h9', 'M3 6h.01M3 12h.01M3 18h.01'],
 }
 
 function Icon({ name, size = 14 }: { name: string; size?: number }) {
@@ -60,6 +63,11 @@ function Icon({ name, size = 14 }: { name: string; size?: number }) {
 type Tone = 'low' | 'mid' | 'high' | 'none'
 type PageTab = 'plugins' | 'app' | 'records'
 type RecordFilter = 'commands' | 'panels'
+const PAGE_TITLES: Record<PageTab, string> = {
+  plugins: '总览',
+  app: '应用',
+  records: '记录',
+}
 
 interface PluginRow {
   id: string
@@ -467,25 +475,24 @@ export function App() {
     void refreshRecords()
   }, [tab, recordsLoaded, recordsLoading])
 
-  // Keep the host skeleton until the first real snapshot is in place. The
-  // initial render otherwise paints a full page of zeros and then swaps every
-  // card, which reads as a second loading state.
+  // The page header and local QuietLoad are complete on the first commit, so
+  // release the host boot overlay without waiting for the snapshot.
+  useEffect(() => {
+    trace('painted')
+    markPainted()
+  }, [])
+
+  // The first real snapshot (or the settled error/empty state) hydrates the
+  // page. Records stay deferred so they never delay the first data frame.
   useEffect(() => {
     if (paintedOnce.current || loading) return
     paintedOnce.current = true
     trace('commit', { nodes: document.querySelectorAll('*').length })
-    // One frame is enough: `pane:painted` only starts a 160ms skeleton fade,
-    // so a frame arriving slightly early is invisible.
-    requestAnimationFrame(() => {
-      trace('raf1')
-      trace('painted')
-      markPainted()
-      // Records are only needed for the 记录 tab and the tab counts. Pull them
-      // once the first frame is out, so they never delay `pane:painted`.
-      const idle = window.requestIdleCallback
-      if (idle) idle(() => void refreshRecords(), { timeout: 900 })
-      else window.setTimeout(() => void refreshRecords(), 400)
-    })
+    trace('hydrated')
+    markHydrated()
+    const idle = window.requestIdleCallback
+    if (idle) idle(() => void refreshRecords(), { timeout: 900 })
+    else window.setTimeout(() => void refreshRecords(), 400)
   }, [loading])
 
   useEffect(() => {
@@ -503,55 +510,116 @@ export function App() {
   )
 
   return (
-    <div class="rb-page">
-      <div class="rb-frame">
-        <header class="rb-head">
-          <div class="rb-ident">
-            <p class="rb-kicker">
-              资源 · 本机实测
-              {fixture && <span class="rb-badge">夹具预览</span>}
-            </p>
-            <div class="rb-title-line">
-              <h1>资源与插件影响</h1>
-              <span
-                class={`rb-status is-${firstLoading ? 'none' : verdictTone}`}
-              >
-                <i />
-                {firstLoading ? '读取中' : verdictTitle}
-              </span>
+    <div class="wf-workbench wf-pane rb-workbench">
+      <header class="wf-commandbar rb-commandbar">
+        <h1 class="wf-commandbar-title">{PAGE_TITLES[tab]}</h1>
+        <div class="wf-commandbar-context rb-commandbar-context">
+          {fixture && (
+            <>
+              <span>夹具预览</span>
+              <span class="rb-context-sep">·</span>
+            </>
+          )}
+          <span class={`rb-status is-${firstLoading ? 'none' : verdictTone}`}>
+            <i />
+            {firstLoading ? '正在读取本机资源与插件样本' : verdictTitle}
+          </span>
+        </div>
+        <div class="wf-commandbar-actions">
+          <button
+            type="button"
+            class={`wf-icon-btn${loading ? ' is-loading' : ''}`}
+            title="刷新全部数据"
+            aria-label="刷新全部数据"
+            data-testid="refresh"
+            onClick={() => void refreshAll()}
+            disabled={loading}
+          >
+            <Icon name="refresh" size={15} />
+          </button>
+          <button
+            type="button"
+            class="wf-btn wf-btn-primary"
+            data-testid="benchmark"
+            onClick={() => void runBenchmark()}
+            disabled={benchmarkRunning}
+          >
+            <Icon name="zap" size={13} />
+            {benchmarkRunning ? '运行中' : '运行基准'}
+          </button>
+          <details class="rb-more rp-more">
+            <summary class="wf-icon-btn" title="更多操作" aria-label="更多操作">
+              <Icon name="more" size={16} />
+            </summary>
+            <div class="rb-menu rp-menu wf-menu">
+              <p class="rb-menu-label">{baseline ? `空 Worker 基线 ${formatMs(baseline.bootMs)} / ${formatMs(baseline.runMs)}` : '尚未采样空 Worker 基线'}</p>
+              <button type="button" onClick={(event) => { closeMenu(event); void runBaseline() }} disabled={baselineRunning}>
+                {baselineRunning ? '采样中…' : '采样空 Worker 基线'}
+              </button>
+              <button type="button" class={confirmClear ? 'is-confirm' : 'is-danger'} data-testid="clear" onClick={(event) => { closeMenu(event); void clearMetrics() }}>
+                {confirmClear ? '确认清空样本' : '清空样本'}
+              </button>
             </div>
-            <p class="rb-lede">{firstLoading ? '正在读取本机资源快照和插件样本…' : verdictDetail}</p>
-            {!firstLoading && verdictNote && <p class="rb-lede is-note">{verdictNote}</p>}
-          </div>
+          </details>
+        </div>
+      </header>
 
-          <div class="rb-tools">
-            <div class="wf-seg rb-seg" role="tablist" aria-label="资源视图">
-              <button type="button" role="tab" aria-selected={tab === 'plugins'} class={tab === 'plugins' ? 'is-active' : ''} data-testid="tab-plugins" onClick={() => setTab('plugins')}>总览</button>
-              <button type="button" role="tab" aria-selected={tab === 'app'} class={tab === 'app' ? 'is-active' : ''} data-testid="tab-app" onClick={() => setTab('app')}>应用</button>
-              <button type="button" role="tab" aria-selected={tab === 'records'} class={tab === 'records' ? 'is-active' : ''} data-testid="tab-records" onClick={() => setTab('records')}>记录</button>
-            </div>
-            <button type="button" class={`wf-icon-btn${loading ? ' is-loading' : ''}`} title="刷新全部数据" aria-label="刷新全部数据" data-testid="refresh" onClick={() => void refreshAll()} disabled={loading}>
-              <Icon name="refresh" size={15} />
-            </button>
-            <button type="button" class="wf-btn wf-btn-primary" data-testid="benchmark" onClick={() => void runBenchmark()} disabled={benchmarkRunning}>
-              <Icon name="zap" size={13} />
-              {benchmarkRunning ? '运行中' : '运行基准'}
-            </button>
-            <details class="rb-more rp-more">
-              <summary title="更多操作" aria-label="更多操作"><Icon name="more" size={16} /></summary>
-              <div class="rb-menu rp-menu">
-                <p class="rb-menu-label">{baseline ? `空 Worker 基线 ${formatMs(baseline.bootMs)} / ${formatMs(baseline.runMs)}` : '尚未采样空 Worker 基线'}</p>
-                <button type="button" onClick={(event) => { closeMenu(event); void runBaseline() }} disabled={baselineRunning}>
-                  {baselineRunning ? '采样中…' : '采样空 Worker 基线'}
-                </button>
-                <button type="button" class={confirmClear ? 'is-confirm' : 'is-danger'} data-testid="clear" onClick={(event) => { closeMenu(event); void clearMetrics() }}>
-                  {confirmClear ? '确认清空样本' : '清空样本'}
-                </button>
-              </div>
-            </details>
-          </div>
-        </header>
+      <aside class="wf-sidebar rb-sidebar" aria-label="资源视图">
+        <div class="wf-sidebar-head rb-sidebar-head">
+          <span>资源监视</span>
+        </div>
+        <div class="wf-sidebar-label">视图</div>
+        <nav class="wf-sidebar-nav rb-nav" aria-label="资源视图">
+          <button
+            type="button"
+            class={`wf-sidebar-row rb-nav-row${tab === 'plugins' ? ' is-active' : ''}`}
+            aria-current={tab === 'plugins' ? 'page' : undefined}
+            data-testid="tab-plugins"
+            onClick={() => setTab('plugins')}
+          >
+            <Icon name="overview" size={15} />
+            <span>总览</span>
+          </button>
+          <button
+            type="button"
+            class={`wf-sidebar-row rb-nav-row${tab === 'app' ? ' is-active' : ''}`}
+            aria-current={tab === 'app' ? 'page' : undefined}
+            data-testid="tab-app"
+            onClick={() => setTab('app')}
+          >
+            <Icon name="app" size={15} />
+            <span>应用</span>
+          </button>
+          <button
+            type="button"
+            class={`wf-sidebar-row rb-nav-row${tab === 'records' ? ' is-active' : ''}`}
+            aria-current={tab === 'records' ? 'page' : undefined}
+            data-testid="tab-records"
+            onClick={() => setTab('records')}
+          >
+            <Icon name="records" size={15} />
+            <span>记录</span>
+          </button>
+        </nav>
+        <footer class="wf-sidebar-footer rb-sidefoot">
+          <span class="rb-live"><i aria-hidden="true" />自动采样</span>
+          <span>每 2 秒</span>
+        </footer>
+      </aside>
 
+      <main class="wf-main rb-main">
+        <div class="wf-content-toolbar rb-toolbar">
+          <span
+            class="wf-content-toolbar-meta rb-verdict-detail"
+            title={firstLoading ? undefined : `${verdictDetail}${verdictNote ? ` ${verdictNote}` : ''}`}
+          >
+            {firstLoading ? '正在读取本机资源快照和插件样本…' : verdictDetail}
+            {!firstLoading && verdictNote ? ` ${verdictNote}` : ''}
+          </span>
+        </div>
+
+        <div class="rb-page">
+          <div class="rb-frame">
         {notice && <p class="rb-notice">{notice}</p>}
         {error && <p class="rb-error rp-error">{error}</p>}
         {fixture && <p class="rb-notice is-muted">夹具预览：数字用于检查布局和口径，不代表真实机器。</p>}
@@ -954,7 +1022,9 @@ export function App() {
             </p>
           </section>
         )}
-      </div>
+          </div>
+        </div>
+      </main>
     </div>
   )
 }

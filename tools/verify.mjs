@@ -180,15 +180,23 @@ try {
       cards: document.querySelectorAll('[data-testid="resource-card"]').length,
       commandRows: document.querySelectorAll('[data-testid="command-row"]').length,
       panelRows: document.querySelectorAll('[data-testid="panel-row"]').length,
-      activeTab: document.querySelector('.rb-seg button.is-active')?.textContent || '',
+      activeTab: document.querySelector('.rb-nav-row.is-active')?.textContent || '',
+      sidebarWidth: Math.round(document.querySelector('.rb-sidebar')?.getBoundingClientRect().width || 0),
+      navIcons: document.querySelectorAll('.rb-nav-row > svg').length,
+      toolbarHeight: Math.round(document.querySelector('.rb-toolbar')?.getBoundingClientRect().height || 0),
+      toolbarSegments: document.querySelectorAll('.rb-toolbar .wf-seg').length,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
       fixture: document.body.innerText.includes('夹具预览'),
       baseline: document.body.innerText.includes('空 Worker 基线'),
       pluginName: document.body.innerText.includes('江山时序'),
     }))()`,
   )
-  assert(state.title === '资源与插件影响', 'ResourcePane title is missing', state)
+  assert(state.title === '总览', 'Overview should title the commandbar', state)
   assert(state.activeTab.includes('总览'), 'Overview should be the default tab', state)
+  assert(state.sidebarWidth === 232, 'Resource navigation should use the 232px sidebar', state)
+  assert(state.navIcons === 3, 'Every sidebar destination should carry an icon', state)
+  assert(state.toolbarHeight === 36, 'Resource toolbar should use the 36px baseline', state)
+  assert(state.toolbarSegments === 0, 'Top-level destinations should not remain in the toolbar', state)
   assert(state.commandRows >= 2, 'Expected plugin rows', state)
   assert(state.panelRows >= 1, 'Expected selected plugin panel rows', state)
   assert(state.fixture, 'Fixture banner is missing', state)
@@ -208,12 +216,14 @@ try {
   const appState = await evaluate(
     cdp,
     `(() => ({
+      title: document.querySelector('h1')?.textContent || '',
       cards: document.querySelectorAll('[data-testid="resource-card"]').length,
       charts: document.querySelectorAll('.rp-chart').length,
       roles: document.querySelectorAll('.rb-role-row').length,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }))()`,
   )
+  assert(appState.title === '应用', 'App view should update the commandbar title', appState)
   assert(appState.cards === 6, 'Expected six application metrics', appState)
   assert(appState.charts === 3, 'Expected three history charts', appState)
   assert(appState.roles >= 2, 'Expected process roles in the app view', appState)
@@ -225,10 +235,12 @@ try {
   const recordsState = await evaluate(
     cdp,
     `(() => ({
+      title: document.querySelector('h1')?.textContent || '',
       rows: document.querySelectorAll('.rp-record-table tbody tr').length,
       overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
     }))()`,
   )
+  assert(recordsState.title === '记录', 'Records view should update the commandbar title', recordsState)
   assert(recordsState.rows >= 2, 'Expected command samples in records', recordsState)
   assert(recordsState.overflow <= 1, 'Records view overflows horizontally', recordsState)
   await screenshot(cdp, 'records.png')
